@@ -31,7 +31,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import org.tensorflow.lite.examples.digitclassification.DigitClassifierHelper
 import org.tensorflow.lite.examples.digitclassification.R
 import org.tensorflow.lite.examples.digitclassification.databinding.FragmentDigitCanvasBinding
-import org.tensorflow.lite.task.vision.classifier.Classifications
 import java.util.Locale
 
 class DigitCanvasFragment : Fragment(),
@@ -71,6 +70,7 @@ class DigitCanvasFragment : Fragment(),
     }
 
     override fun onDestroyView() {
+        digitClassifierHelper.clearDigitClassifier()
         _fragmentDigitCanvasBinding = null
         super.onDestroyView()
     }
@@ -209,7 +209,7 @@ class DigitCanvasFragment : Fragment(),
     }
 
     override fun onResults(
-        results: List<Classifications>?,
+        results: List<DigitClassifierHelper.ClassificationResult>?,
         inferenceTime: Long
     ) {
         activity?.runOnUiThread {

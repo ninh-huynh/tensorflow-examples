@@ -17,14 +17,19 @@
 package org.tensorflow.lite.examples.digitclassification
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
-import org.tensorflow.lite.support.image.TensorImage
-import org.tensorflow.lite.task.core.BaseOptions
-import org.tensorflow.lite.task.vision.classifier.Classifications
-import org.tensorflow.lite.task.vision.classifier.ImageClassifier
+import org.tensorflow.lite.gpu.GpuDelegate
+import org.tensorflow.lite.nnapi.NnApiDelegate
+import java.io.FileInputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 
 class DigitClassifierHelper(
     var threshold: Float = 0.5f,
@@ -35,30 +40,44 @@ class DigitClassifierHelper(
     val digitClassifierListener: DigitClassifierListener?
 ) {
 
-    private var digitClassifier: ImageClassifier? = null
+    private var interpreter: Interpreter? = null
+    private var gpuDelegate: GpuDelegate? = null
+    private var nnApiDelegate: NnApiDelegate? = null
+
+    private var inputImageWidth: Int = 0 // Inferred from TF Lite model.
+    private var inputImageHeight: Int = 0 // Inferred from TF Lite model.
+    private var inputChannels: Int = 0 // Inferred from TF Lite model (1 or 3).
+    private var modelInputSize: Int = 0 // Inferred from TF Lite model.
+    private var outputClassesCount: Int = OUTPUT_CLASSES_COUNT
 
     init {
         setupDigitClassifier()
     }
 
     fun clearDigitClassifier() {
-        digitClassifier = null
+        interpreter?.close()
+        interpreter = null
+        gpuDelegate?.close()
+        gpuDelegate = null
+        nnApiDelegate?.close()
+        nnApiDelegate = null
     }
 
     private fun setupDigitClassifier() {
-        val optionsBuilder = ImageClassifier.ImageClassifierOptions.builder()
-            .setScoreThreshold(threshold)
-            .setMaxResults(maxResults)
-
-        val baseOptionsBuilder = BaseOptions.builder().setNumThreads(numThreads)
+        val options = Interpreter.Options().apply {
+            setNumThreads(numThreads)
+        }
 
         when (currentDelegate) {
             DELEGATE_CPU -> {
                 // Default
             }
             DELEGATE_GPU -> {
-                if (CompatibilityList().isDelegateSupportedOnThisDevice) {
-                    baseOptionsBuilder.useGpu()
+                val compatList = CompatibilityList()
+                if (compatList.isDelegateSupportedOnThisDevice) {
+                    gpuDelegate = GpuDelegate(compatList.bestOptionsForThisDevice).also {
+                        options.addDelegate(it)
+                    }
                 } else {
                     digitClassifierListener?.onError(
                         "GPU is not supported on this device"
@@ -66,50 +85,128 @@ class DigitClassifierHelper(
                 }
             }
             DELEGATE_NNAPI -> {
-                baseOptionsBuilder.useNnapi()
+                nnApiDelegate = NnApiDelegate().also {
+                    options.addDelegate(it)
+                }
             }
         }
 
-        optionsBuilder.setBaseOptions(baseOptionsBuilder.build())
-
         try {
-            digitClassifier =
-                ImageClassifier.createFromFileAndOptions(
-                    context,
-                    "mnist.tflite",
-                    optionsBuilder.build()
-                )
-        } catch (e: IllegalStateException) {
+            val model = loadModelFile(context.assets, MODEL_FILE)
+            val tflite = Interpreter(model, options)
+
+            // Read input and output shapes from the model file.
+            val inputShape = tflite.getInputTensor(0).shape()
+            inputImageHeight = inputShape[1]
+            inputImageWidth = inputShape[2]
+            inputChannels = if (inputShape.size >= 4) inputShape[3] else 1
+            modelInputSize = FLOAT_TYPE_SIZE * inputImageWidth * inputImageHeight * inputChannels
+
+            val outputShape = tflite.getOutputTensor(0).shape()
+            if (outputShape.size >= 2) {
+                outputClassesCount = outputShape[1]
+            }
+
+            interpreter = tflite
+        } catch (e: IOException) {
             digitClassifierListener?.onError(
-                "Image classifier failed to initialize. See error logs for " +
-                        "details"
+                "Digit classifier failed to initialize. See error logs for details"
             )
-            Log.e(TAG, "TFLite failed to load model with error: " + e.message)
+            Log.e(TAG, "TFLite failed to load model with error: ${e.message}")
+        } catch (e: RuntimeException) {
+            digitClassifierListener?.onError(
+                "Digit classifier failed to initialize. See error logs for details"
+            )
+            Log.e(TAG, "TFLite failed to initialize interpreter: ${e.message}")
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun loadModelFile(assetManager: AssetManager, filename: String): ByteBuffer {
+        assetManager.openFd(filename).use { fileDescriptor ->
+            FileInputStream(fileDescriptor.fileDescriptor).use { inputStream ->
+                val fileChannel = inputStream.channel
+                val startOffset = fileDescriptor.startOffset
+                val declaredLength = fileDescriptor.declaredLength
+                return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+            }
         }
     }
 
     fun classify(image: Bitmap) {
-        if (digitClassifier == null) {
+        if (interpreter == null) {
             setupDigitClassifier()
         }
+        val tflite = interpreter ?: return
 
         // Inference time is the difference between the system time at the
-        // start and finish of the process
+        // start and finish of the process.
         var inferenceTime = SystemClock.uptimeMillis()
 
-        // Preprocess the image and convert it into a TensorImage for
-        // classification.
-        val tensorImage = TensorImage.fromBitmap(image)
+        // Pre-processing: resize the input image to match the model input shape.
+        val resizedImage = Bitmap.createScaledBitmap(
+            image,
+            inputImageWidth,
+            inputImageHeight,
+            true
+        )
+        val byteBuffer = convertBitmapToByteBuffer(resizedImage)
 
-        val results = digitClassifier?.classify(tensorImage)
+        // Define an array to store the model output.
+        val output = Array(1) { FloatArray(outputClassesCount) }
+
+        // Run inference with the input data.
+        tflite.run(byteBuffer, output)
+
+        // Post-processing: filter by threshold, sort descending, and cap at maxResults.
+        val results = output[0]
+            .mapIndexed { index, score ->
+                ClassificationResult(label = index.toString(), score = score)
+            }
+            .filter { it.score >= threshold }
+            .sortedByDescending { it.score }
+            .take(maxResults)
+
         inferenceTime = SystemClock.uptimeMillis() - inferenceTime
         digitClassifierListener?.onResults(results, inferenceTime)
     }
 
+    private fun convertBitmapToByteBuffer(bitmap: Bitmap): ByteBuffer {
+        val byteBuffer = ByteBuffer.allocateDirect(modelInputSize)
+        byteBuffer.order(ByteOrder.nativeOrder())
+
+        val pixels = IntArray(inputImageWidth * inputImageHeight)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+
+        for (pixelValue in pixels) {
+            val r = (pixelValue shr 16) and 0xFF
+            val g = (pixelValue shr 8) and 0xFF
+            val b = pixelValue and 0xFF
+
+            if (inputChannels == 1) {
+                // Convert RGB to grayscale and normalize pixel value to [0..1].
+                val normalizedPixelValue = (r + g + b) / 3.0f / 255.0f
+                byteBuffer.putFloat(normalizedPixelValue)
+            } else {
+                // Normalize each RGB channel to [0..1] (matches mnist_metadata.tflite [1, 28, 28, 3]).
+                byteBuffer.putFloat(r / 255.0f)
+                byteBuffer.putFloat(g / 255.0f)
+                byteBuffer.putFloat(b / 255.0f)
+            }
+        }
+
+        return byteBuffer
+    }
+
+    data class ClassificationResult(
+        val label: String,
+        val score: Float
+    )
+
     interface DigitClassifierListener {
         fun onError(error: String)
         fun onResults(
-            results: List<Classifications>?,
+            results: List<ClassificationResult>?,
             inferenceTime: Long
         )
     }
@@ -120,5 +217,8 @@ class DigitClassifierHelper(
         const val DELEGATE_NNAPI = 2
 
         private const val TAG = "DigitClassifierHelper"
+        private const val MODEL_FILE = "mnist.tflite"
+        private const val FLOAT_TYPE_SIZE = 4
+        private const val OUTPUT_CLASSES_COUNT = 10
     }
 }

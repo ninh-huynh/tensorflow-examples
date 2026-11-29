@@ -27,8 +27,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-import org.tensorflow.lite.support.label.Category
-import org.tensorflow.lite.task.vision.classifier.Classifications
 import java.io.InputStream
 import java.lang.Exception
 
@@ -39,8 +37,8 @@ import java.lang.Exception
  */
 @RunWith(AndroidJUnit4::class)
 class DigitClassificationTest {
-    val controlCategories = listOf<Category>(
-        Category.create("0", "", 0.999565f)
+    val controlCategories = listOf(
+        DigitClassifierHelper.ClassificationResult("0", 0.999565f)
     )
 
     @Test
@@ -54,7 +52,7 @@ class DigitClassificationTest {
                 }
 
                 override fun onResults(
-                    results: List<Classifications>?,
+                    results: List<DigitClassifierHelper.ClassificationResult>?,
                     inferenceTime: Long
                 ) {
                     assertNotNull(results)
@@ -63,7 +61,7 @@ class DigitClassificationTest {
                     // data have the same number of categories
                     assertEquals(
                         controlCategories.size,
-                        results!![0].categories.size
+                        results!!.size
                     )
 
                     // Loop through the categories
@@ -71,7 +69,7 @@ class DigitClassificationTest {
                         // Verify that the labels are consistent
                         assertEquals(
                             controlCategories[i].label,
-                            results[0].categories[i].label
+                            results[i].label
                         )
                     }
                 }
@@ -82,6 +80,7 @@ class DigitClassificationTest {
         val bitmap = loadImage("zero.png")
         // Run the image classifier on the sample image
         digitClassifierHelper.classify(bitmap!!)
+        digitClassifierHelper.clearDigitClassifier()
     }
 
     @Throws(Exception::class)

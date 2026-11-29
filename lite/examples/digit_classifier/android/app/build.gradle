@@ -67,8 +67,9 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.1.3'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
 
-    // Import the Task Vision Library dependency (NNAPI is included)
-    implementation 'org.tensorflow:tensorflow-lite-task-vision:0.4.4'
-    // Import the GPU delegate plugin Library for GPU inference
+    // Import the TensorFlow Lite runtime (Interpreter API, NNAPI is included)
+    implementation 'org.tensorflow:tensorflow-lite:2.16.1'
+    // Import the GPU delegate Library for GPU inference
+    implementation 'org.tensorflow:tensorflow-lite-gpu-api:2.16.1'
     implementation 'org.tensorflow:tensorflow-lite-gpu:2.16.1'
 }

@@ -20,27 +20,24 @@ import android.annotation.SuppressLint
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import org.tensorflow.lite.examples.digitclassification.DigitClassifierHelper
 import org.tensorflow.lite.examples.digitclassification.databinding.ItemClassificationResultBinding
-import org.tensorflow.lite.support.label.Category
-import org.tensorflow.lite.task.vision.classifier.Classifications
 import java.util.Locale
 
 class ClassificationResultsAdapter :
     RecyclerView.Adapter<ClassificationResultsAdapter.ViewHolder>() {
 
-    private var categories: MutableList<Category?> = mutableListOf()
+    private var categories: List<DigitClassifierHelper.ClassificationResult> = emptyList()
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateResults(listClassifications: List<Classifications>?) {
-        listClassifications?.get(0)?.categories?.let {
-            categories = it
-            notifyDataSetChanged()
-        }
+    fun updateResults(results: List<DigitClassifierHelper.ClassificationResult>?) {
+        categories = results.orEmpty()
+        notifyDataSetChanged()
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun reset() {
-        categories = mutableListOf()
+        categories = emptyList()
         notifyDataSetChanged()
     }
 
@@ -57,9 +54,8 @@ class ClassificationResultsAdapter :
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        categories[position]?.let { category ->
-            holder.bind(category.label, category.score)
-        }
+        val category = categories[position]
+        holder.bind(category.label, category.score)
     }
 
     override fun getItemCount(): Int = categories.size
